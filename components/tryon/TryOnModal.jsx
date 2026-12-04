@@ -101,6 +101,8 @@ export default function TryOnModal({ product, onClose, onAddToCart }) {
     const s = session.current;
     stop("restart");
     const run = ++s.run;
+    s.wasLive = false; // did this session ever reach live? (a drop before that is a failed start, not an end)
+    s.droppedEarly = false;
     setError("");
     setLeft(SESSION_SECONDS);
     localStorage.setItem(CONSENT_KEY, "1");
@@ -131,13 +133,22 @@ export default function TryOnModal({ product, onClose, onAddToCart }) {
         onConnectionChange: (c) => {
           if (run !== s.run) return;
           if (c === "connected" || c === "generating") {
+            s.wasLive = true;
             setState((st) => { if (st !== "live") track("tryon_live", { product: currentRef.current?.id }); return "live"; });
             if (!s.timer) s.timer = setInterval(() => setLeft((l) => { if (l <= 1) { stop("time_limit"); return 0; } return l - 1; }), 1000);
           } else if (c === "connecting" || c === "reconnecting") setState("connecting");
-          else if (c === "disconnected") stop("disconnected");
+          // Refused before going live (e.g. no credits): leave it to connect()'s own error, which says
+          // why; stopping here would cancel this start and throw that reason away.
+          else if (c === "disconnected") {
+            if (s.wasLive) return stop("disconnected");
+            s.droppedEarly = true;
+            // safety net in case connect() never settles after the drop
+            setTimeout(() => run === s.run && !s.rt && fail(new Error("The try-on service closed the session before it started.")), 5000);
+          }
         },
       });
       if (run !== s.run) return rt.disconnect();
+      if (s.droppedEarly) { try { rt.disconnect(); } catch {} return fail(new Error("The try-on service closed the session before it started.")); }
       s.rt = rt;
       rt.on("error", (e) => run === s.run && fail(e));
       // Decart ending the session on purpose: say why (and log it for you, the site owner)
