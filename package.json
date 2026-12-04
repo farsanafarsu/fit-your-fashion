@@ -8,8 +8,7 @@
     "start": "next start"
   },
   "dependencies": {
-    "@gradio/client": "^2.8.0",
-    "@mediapipe/tasks-vision": "1.2.3",
+    "@decartai/sdk": "^0.2.14",
     "@react-three/drei": "^10.7.9",
     "@react-three/fiber": "^9.8.2",
     "framer-motion": "^14.9.0",

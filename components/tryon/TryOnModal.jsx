@@ -1,248 +1,173 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ENDPOINT, GARMENTS_URL, GUIDANCE, PHOTO_MAX_SIDE, PRODUCTS_URL, SPACE, TIMESTEPS, assetUrl, guessCategory, track } from "./config";
+import { MODEL, PRODUCTS_URL, SESSION_SECONDS, TOKEN_URL, assetUrl, track } from "./config";
 
-// Two ways to try on:
-//  • INSTANT (default): live camera; the garment follows your body. Runs in your browser (live.js): free, no queue.
-//  • HD: a realistic AI picture from a Hugging Face Space. Uses a camera frame or an uploaded photo; may queue.
-// Flow: consent (first time) → starting → live ⇄ (working → done) ; photo = upload screen for HD; error.
-const CONSENT_KEY = "fyf-tryon-consent-v2";
+// Live virtual try-on with Decart (lucy-vton). Flow: consent (first time only) → camera → connecting →
+// live (3-minute countdown) → ended / error. Decart's SDK is imported only when a session starts.
+// The browser never sees the API key: it asks TOKEN_URL for a 60-second client token instead.
+const CONSENT_KEY = "fyf-tryon-consent";
 const STATUS = {
   consent: "Ready when you are",
-  starting: "Starting your camera…",
+  camera: "Waiting for your camera…",
+  connecting: "Connecting to the fitting room…",
   live: "Live",
-  photo: "HD try-on",
-  working: "Making your HD photo…",
-  done: "HD try-on",
+  ended: "Session ended",
   error: "Something went wrong",
 };
-
-// Kept in memory for this page visit only (never written to storage).
-let saved = null; // the person photo for HD: { blob, url, id }
-const results = new Map(); // `${photoId}|${garment image}` -> HD result URL
-let clientPromise = null;
-let metaPromise = null;
-
-function getClient() {
-  if (!clientPromise) {
-    clientPromise = import("@gradio/client").then(async ({ Client, handle_file }) => ({
-      app: await Client.connect(SPACE, { events: ["data", "status"] }),
-      handle_file,
-    }));
-    clientPromise.catch(() => { clientPromise = null; });
-  }
-  return clientPromise;
-}
-const getMeta = () => (metaPromise ||= fetch(`${GARMENTS_URL}/meta.json`).then((r) => r.json()).catch(() => ({})));
-
+const fmt = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 const absolute = (src) => new URL(assetUrl(src), window.location.href).href;
 
-// Shrink to PHOTO_MAX_SIDE and re-encode as JPEG: faster upload, and strips the photo's metadata (location etc.).
-async function shrink(source) {
-  const img = source instanceof Blob ? await createImageBitmap(source) : source;
-  const w = img.videoWidth || img.width, h = img.videoHeight || img.height;
-  const k = Math.min(1, PHOTO_MAX_SIDE / Math.max(w, h));
-  const c = Object.assign(document.createElement("canvas"), { width: Math.round(w * k), height: Math.round(h * k) });
-  c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
-  return new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error("photo"))), "image/jpeg", 0.9));
+// Friendly words for the failures people actually hit.
+function explain(err) {
+  const name = err?.name || "", code = err?.code || "", status = err?.status;
+  if (name === "NotAllowedError" || name === "SecurityError") return "Camera access was blocked. Allow the camera for this site in your browser, then press Start.";
+  if (name === "NotFoundError" || name === "OverconstrainedError") return "We couldn't find a camera on this device.";
+  if (name === "NotReadableError") return "Your camera is busy in another app. Close it there, then press Start.";
+  if (status === 429) return err.message || "Try-on is busy right now. Please try again in a little while.";
+  if (status === 403) return "Try-on isn't available on this address.";
+  if (status && err.message) return err.message; // the token service already wrote a friendly sentence
+  if (code === "INSUFFICIENT_CREDITS" || /credit/i.test(err?.message || "")) return "Try-on is resting for now. Please try again later.";
+  return err?.message ? `Couldn't start the try-on: ${err.message}` : "Couldn't start the try-on. Please try again.";
 }
 
-function explain(err) {
-  const name = err?.name || "", msg = String(err?.message || "");
-  if (name === "NotAllowedError" || name === "SecurityError") return "Camera access was blocked. Allow the camera for this site, or upload a photo for an HD try-on instead.";
-  if (name === "NotFoundError" || name === "OverconstrainedError") return "We couldn't find a camera on this device. Upload a photo for an HD try-on instead.";
-  if (name === "NotReadableError") return "Your camera is busy in another app. Close it there, or upload a photo instead.";
-  if (msg === "photo" || name === "InvalidStateError" || name === "EncodingError") return "We couldn't read that photo. Please try a JPG or PNG.";
-  if (/quota|exceeded|ZeroGPU|GPU (task|duration)|daily/i.test(msg)) return "You've used today's free HD try-ons on this device. They refill within a day. The live try-on still works.";
-  if (/queue is full|too many/i.test(msg)) return "HD try-on is very busy. Please try again in a minute, or use the live try-on.";
-  if (/sleep|building|paused|runtime|not (found|running)|fetch|network|connect|wasm|model/i.test(msg)) return "We couldn't reach the try-on service. Check your connection and try again.";
-  return msg ? `Couldn't make the try-on: ${msg}` : "Couldn't make the try-on. Please try again.";
+async function fetchToken() {
+  if (!TOKEN_URL) throw Object.assign(new Error("Try-on isn't set up yet (no token service configured)."), { status: 0 });
+  const r = await fetch(TOKEN_URL, { method: "POST" });
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(body.message || `Token service said ${r.status}`), { status: r.status });
+  return body.apiKey;
 }
 
 export default function TryOnModal({ product, onClose, onAddToCart }) {
   const [current, setCurrent] = useState(product);
   const [products, setProducts] = useState([]);
-  const [meta, setMeta] = useState({});
-  const [state, setState] = useState(() => (typeof window !== "undefined" && localStorage.getItem(CONSENT_KEY) ? "starting" : "consent"));
+  const [state, setState] = useState(() => (typeof window !== "undefined" && localStorage.getItem(CONSENT_KEY) ? "camera" : "consent"));
   const [error, setError] = useState("");
-  const [tracking, setTracking] = useState("");
-  const [photoUrl, setPhotoUrl] = useState(saved?.url || "");
-  const [result, setResult] = useState("");
-  const [queue, setQueue] = useState(null);
-  const [secs, setSecs] = useState(0);
+  const [left, setLeft] = useState(SESSION_SECONDS);
   const [toast, setToast] = useState("");
   const [dropping, setDropping] = useState(false);
-  const closeBtn = useRef(null), fileInput = useRef(null), video = useRef(null), canvas = useRef(null);
-  const stream = useRef(null), live = useRef(null), job = useRef(null), run = useRef(0), liveRun = useRef(0);
-  const productsRef = useRef([]), metaRef = useRef({});
+  const local = useRef(null), out = useRef(null), closeBtn = useRef(null);
+  const session = useRef({ stream: null, rt: null, timer: null, run: 0 });
   const currentRef = useRef(product);
   currentRef.current = current;
 
   const toastTimer = useRef(null);
   const flash = (msg) => { setToast(msg); clearTimeout(toastTimer.current); toastTimer.current = setTimeout(() => setToast(""), 2600); };
 
-  const categoryOf = (p) => p.category || productsRef.current.find((x) => x.id === p.id)?.category || guessCategory(p.name);
-  const instantFor = (p) => (p?.id && metaRef.current[p.id]?.instant ? metaRef.current[p.id] : null);
-
-  // ── camera + live engine ──────────────────────────────────────────────────
-  const stopLive = useCallback(() => {
-    liveRun.current++;
-    live.current?.stop(); live.current = null;
-    stream.current?.getTracks().forEach((t) => t.stop()); stream.current = null;
-    if (video.current) video.current.srcObject = null;
-  }, []);
-
-  const cancelJob = useCallback(() => {
-    run.current++;
-    try { job.current?.cancel?.(); } catch {}
-    job.current = null;
+  // Tear everything down: Decart session, camera, countdown.
+  const stop = useCallback((why = "stopped") => {
+    const s = session.current;
+    s.run++; // invalidates any start() still in flight
+    clearInterval(s.timer); s.timer = null;
+    try { s.rt?.disconnect(); } catch {}
+    s.rt = null;
+    s.stream?.getTracks().forEach((t) => t.stop());
+    s.stream = null;
+    if (local.current) local.current.srcObject = null;
+    if (out.current) out.current.srcObject = null;
+    if (why !== "error") setState((st) => (st === "consent" ? st : "ended"));
+    if (why !== "unmount") track("tryon_ended", { reason: why, product: currentRef.current?.id });
   }, []);
 
   const fail = useCallback((err) => {
+    stop("error");
     setError(explain(err));
     setState("error");
     track("tryon_error", { message: String(err?.message || err), product: currentRef.current?.id });
-  }, []);
+  }, [stop]);
 
-  const wear = useCallback(async (p) => {
-    const m = instantFor(p), engine = live.current;
-    if (!engine) return;
-    if (!m) return engine.clearGarment();
-    try { await engine.setGarment(m, `${GARMENTS_URL}/${p.id}.webp`, categoryOf(p)); } catch { engine.clearGarment(); }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const startLive = useCallback(async () => {
-    cancelJob();
-    stopLive();
-    const mine = liveRun.current;
-    setError(""); setTracking(""); setState("starting");
+  // What Decart sees as the outfit. Decart asks for a clean garment shot on a plain background, so when
+  // public/tryon/garments has a good cut-out for this piece ("instant": true in meta.json, made by
+  // scripts/make-garments.py) it's put on white and sent as a JPEG; otherwise the product photo goes as-is.
+  // A Blob works locally and in production (Decart never has to reach your server).
+  const garmentBlob = async (p) => {
     try {
-      const [s, { startLive: start }] = await Promise.all([
-        navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: "user", width: { ideal: 960 }, height: { ideal: 1280 } } }),
-        import("./live"),
-        getMeta().then((m) => { metaRef.current = m; setMeta(m); }),
-      ]);
-      if (mine !== liveRun.current) return s.getTracks().forEach((t) => t.stop());
-      stream.current = s;
-      video.current.srcObject = s;
-      await video.current.play().catch(() => {});
-      const engine = await start({ video: video.current, canvas: canvas.current, onStatus: setTracking });
-      if (mine !== liveRun.current) return engine.stop();
-      live.current = engine;
-      await wear(currentRef.current);
-      setState("live");
-      track("tryon_live", { product: currentRef.current?.id });
-    } catch (e) {
-      if (mine === liveRun.current) { stopLive(); fail(e); }
-    }
-  }, [cancelJob, stopLive, wear, fail]);
-
-  // ── HD (Hugging Face) ─────────────────────────────────────────────────────
-  const generate = useCallback(async (p) => {
-    if (!saved) return setState("photo");
-    cancelJob();
-    const mine = run.current;
-    const key = `${saved.id}|${p.image}`;
-    setError("");
-    if (results.has(key)) { setResult(results.get(key)); setState("done"); return; }
-    setResult(""); setQueue(null); setSecs(0); setState("working");
-    track("tryon_started", { product: p.id });
-    try {
-      const [{ app, handle_file }, garment] = await Promise.all([getClient(), fetch(absolute(p.image)).then((r) => r.blob())]);
-      if (mine !== run.current) return;
-      const sub = app.submit(ENDPOINT, {
-        person_image: handle_file(saved.blob),
-        garment_image: handle_file(garment),
-        category: categoryOf(p),
-        garment_photo_type: "model", // product photos show the piece worn; use "flat-lay" for flat shots
-        num_timesteps: TIMESTEPS,
-        guidance_scale: GUIDANCE,
-        seed: 42,
-        segmentation_free: true,
-      });
-      job.current = sub;
-      let got = false;
-      for await (const msg of sub) {
-        if (mine !== run.current) return;
-        if (msg.type === "status") {
-          if (msg.stage === "error") throw new Error(msg.message || "The try-on service returned an error.");
-          setQueue(msg.stage === "pending" && msg.queue && msg.position != null ? msg.position + 1 : null);
-        } else if (msg.type === "data") {
-          const out = msg.data?.[0];
-          const url = typeof out === "string" ? out : out?.url;
-          if (!url) throw new Error("No picture came back.");
-          results.set(key, url);
-          setResult(url); setState("done");
-          track("tryon_done", { product: p.id });
-          got = true;
-          break;
-        }
+      const meta = (garmentBlob.meta ??= await fetch(absolute("/tryon/garments/meta.json")).then((r) => (r.ok ? r.json() : {})).catch(() => ({})));
+      if (p.id && meta[p.id]?.instant) {
+        const img = new Image();
+        img.src = absolute(`/tryon/garments/${p.id}.webp`);
+        await img.decode();
+        const c = Object.assign(document.createElement("canvas"), { width: img.naturalWidth, height: img.naturalHeight });
+        const g = c.getContext("2d");
+        g.fillStyle = "#ffffff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0);
+        return await new Promise((ok) => c.toBlob(ok, "image/jpeg", 0.92));
       }
-      if (!got && mine === run.current) throw new Error("The try-on service stopped without a picture.");
-    } catch (e) {
-      if (mine === run.current) fail(e);
-    } finally {
-      if (mine === run.current) job.current = null;
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cancelJob, fail]);
+    } catch { /* fall through to the product photo */ }
+    return (await fetch(absolute(p.image))).blob();
+  };
 
-  const acceptPhoto = useCallback((blob) => {
-    if (saved?.url) URL.revokeObjectURL(saved.url);
-    saved = { blob, url: URL.createObjectURL(blob), id: Date.now() };
-    setPhotoUrl(saved.url);
-    track("tryon_photo_added", { product: currentRef.current?.id });
-    generate(currentRef.current);
-  }, [generate]);
-
-  // HD from the live camera: grab the current frame (without the overlay), then stop the camera.
-  const hdFromCamera = async () => {
-    const engine = live.current;
-    if (!engine || !video.current?.videoWidth) return setState("photo");
+  const start = useCallback(async () => {
+    const s = session.current;
+    stop("restart");
+    const run = ++s.run;
+    setError("");
+    setLeft(SESSION_SECONDS);
+    localStorage.setItem(CONSENT_KEY, "1");
+    track("tryon_started", { product: currentRef.current?.id });
     try {
-      const blob = await shrink(engine.frame());
-      stopLive();
-      acceptPhoto(blob);
-    } catch (e) { fail(e); }
-  };
+      setState("camera");
+      const sdk = await import("@decartai/sdk"); // lazy: only downloaded when someone actually starts
+      const model = sdk.models.realtime(MODEL);
+      const fps = sdk.resolveFpsNumber ? sdk.resolveFpsNumber(model.fps) : model.fps;
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: "user", width: { ideal: model.width }, height: { ideal: model.height }, frameRate: { ideal: fps } },
+      });
+      if (run !== s.run) return stream.getTracks().forEach((t) => t.stop());
+      s.stream = stream;
+      local.current.srcObject = stream;
 
-  const onFile = async (e) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-    stopLive();
-    try { acceptPhoto(await shrink(file)); } catch (err) { fail(err); }
-  };
+      setState("connecting");
+      // one token now (so a 429/403 shows a clear message), a fresh one for any automatic reconnect
+      let [first, image] = await Promise.all([fetchToken(), garmentBlob(currentRef.current)]);
+      if (run !== s.run) return;
+      const client = sdk.createDecartClient({ apiKeyProvider: async () => { if (first) { const k = first; first = null; return k; } return fetchToken(); } });
+      const rt = await client.realtime.connect(stream, {
+        model,
+        mirror: "auto",
+        initialState: { image },
+        onRemoteStream: (edited) => { if (out.current) out.current.srcObject = edited; },
+        onConnectionChange: (c) => {
+          if (run !== s.run) return;
+          if (c === "connected" || c === "generating") {
+            setState((st) => { if (st !== "live") track("tryon_live", { product: currentRef.current?.id }); return "live"; });
+            if (!s.timer) s.timer = setInterval(() => setLeft((l) => { if (l <= 1) { stop("time_limit"); return 0; } return l - 1; }), 1000);
+          } else if (c === "connecting" || c === "reconnecting") setState("connecting");
+          else if (c === "disconnected") stop("disconnected");
+        },
+      });
+      if (run !== s.run) return rt.disconnect();
+      s.rt = rt;
+      rt.on("error", (e) => run === s.run && fail(e));
+      rt.on("sessionEnded", (e) => run === s.run && (e?.reason === "session_limit" ? fail({ status: 429, message: "All fitting rooms are busy right now. Please try again in a minute." }) : stop(e?.reason || "ended")));
+    } catch (e) {
+      if (run === s.run) fail(e);
+    }
+  }, [stop, fail]);
 
-  // ── actions ───────────────────────────────────────────────────────────────
-  const consent = () => { localStorage.setItem(CONSENT_KEY, "1"); startLive(); };
-
-  const swap = useCallback((p) => {
+  // Swap the outfit: live if a session is running, otherwise it's used on the next Start.
+  const swap = useCallback(async (p) => {
     if (!p || p.id === currentRef.current?.id) return;
     setCurrent(p);
-    currentRef.current = p;
     track("tryon_swapped", { product: p.id });
-    if (live.current) wear(p);
-    else if (saved && (state === "done" || state === "working")) generate(p);
-  }, [wear, generate, state]);
-
-  const save = async (blobOrUrl, label) => {
-    const name = `fit-your-fashion-${current.id || "look"}${label}.png`;
-    try {
-      const blob = typeof blobOrUrl === "string" ? await (await fetch(blobOrUrl)).blob() : blobOrUrl;
-      const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: name });
-      a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-      flash("Saved to your downloads");
-    } catch {
-      if (typeof blobOrUrl === "string") window.open(blobOrUrl, "_blank", "noopener");
+    const rt = session.current.rt;
+    if (rt) {
+      try { await rt.setImage(await garmentBlob(p)); flash(`Now wearing ${p.name}`); } catch (e) { fail(e); }
     }
-  };
-  const snapshot = async () => {
-    if (state === "done") { track("tryon_download", { product: current.id }); return save(result, "-hd"); }
-    if (!live.current) return;
+  }, [fail]);
+
+  const snapshot = () => {
+    const v = state === "live" && out.current?.videoWidth ? out.current : null;
+    if (!v) return flash("Snapshots are available while you're live.");
+    const c = document.createElement("canvas");
+    c.width = v.videoWidth; c.height = v.videoHeight;
+    c.getContext("2d").drawImage(v, 0, 0);
+    c.toBlob((b) => {
+      const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(b), download: `fit-your-fashion-${current.id || "look"}.png` });
+      a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    }, "image/png");
     track("tryon_snapshot", { product: current.id });
-    save(await live.current.snapshot(), "");
+    flash("Snapshot saved to your downloads");
   };
 
   const addToCart = () => {
@@ -251,41 +176,31 @@ export default function TryOnModal({ product, onClose, onAddToCart }) {
     flash(`${current.name} added to your bag`);
   };
 
-  useEffect(() => {
-    if (state !== "working") return;
-    const t = setInterval(() => setSecs((s) => s + 1), 1000);
-    return () => clearInterval(t);
-  }, [state]);
-
+  // Open: products for the strip, focus, auto-start if they've consented before. Close: always stop.
   useEffect(() => {
     track("tryon_opened", { product: product.id });
     closeBtn.current?.focus();
-    fetch(PRODUCTS_URL).then((r) => r.json()).then((list) => { productsRef.current = list; setProducts(list); }).catch(() => setProducts([]));
-    getMeta().then((m) => { metaRef.current = m; setMeta(m); });
-    if (localStorage.getItem(CONSENT_KEY)) startLive();
-    else import("./live").then((m) => m.warmUp()); // fetch the engine while they read
+    fetch(PRODUCTS_URL).then((r) => r.json()).then(setProducts).catch(() => setProducts([]));
+    if (localStorage.getItem(CONSENT_KEY)) start();
     const onKey = (e) => e.key === "Escape" && onClose();
-    const onHide = () => document.hidden && live.current && (stopLive(), setState("photo"));
+    const onHide = () => document.hidden && session.current.stream && stop("tab_hidden");
     window.addEventListener("keydown", onKey);
     document.addEventListener("visibilitychange", onHide);
-    return () => { window.removeEventListener("keydown", onKey); document.removeEventListener("visibilitychange", onHide); cancelJob(); stopLive(); };
+    return () => { window.removeEventListener("keydown", onKey); document.removeEventListener("visibilitychange", onHide); stop("unmount"); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const working = state === "working";
-  const isLive = state === "live";
-  const noInstant = isLive && !meta[current.id]?.instant;
+  const live = state === "live";
+  const running = ["camera", "connecting", "live"].includes(state);
   const strip = products.some((p) => p.id === current.id) || !current.id ? products : [current, ...products];
-  const btn = "label-sm rounded-full border border-white/25 px-5 py-3 transition hover:bg-white hover:text-plum disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-pearl";
 
   return (
-    <div className="fixed inset-0 z-[160] flex items-stretch justify-center bg-plum/85 sm:items-center sm:p-6" role="dialog" aria-modal="true" aria-label={`Try on: ${current.name}`} onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <input ref={fileInput} type="file" accept="image/*" className="hidden" onChange={onFile} />
+    <div className="fixed inset-0 z-[160] flex items-stretch justify-center bg-plum/85 sm:items-center sm:p-6" role="dialog" aria-modal="true" aria-label={`Live try-on: ${current.name}`} onClick={(e) => e.target === e.currentTarget && onClose()}>
       <div className="flex h-full w-full max-w-[1040px] flex-col overflow-hidden bg-plum-2 text-pearl shadow-[0_40px_120px_-30px_rgba(0,0,0,.7)] sm:h-auto sm:max-h-[94svh] sm:rounded-[28px]">
         {/* header */}
         <div className="flex items-center justify-between gap-4 border-b border-white/10 px-4 py-3 sm:px-6">
           <div className="min-w-0">
-            <p className="label-sm text-lavender">Virtual try-on</p>
+            <p className="label-sm text-lavender">Live try-on</p>
             <p className="display truncate text-[22px] leading-tight sm:text-[26px]">{current.name}</p>
           </div>
           <button ref={closeBtn} onClick={onClose} aria-label="Close try-on" className="grid h-11 w-11 shrink-0 place-items-center rounded-full border border-white/20 transition hover:bg-white hover:text-plum">
@@ -293,112 +208,79 @@ export default function TryOnModal({ product, onClose, onAddToCart }) {
           </button>
         </div>
 
-        {/* stage */}
+        {/* stage: portrait on phones, landscape on desktop */}
         <div
-          className={`relative min-h-0 flex-1 bg-[#120c1f] sm:h-[min(60svh,640px)] sm:flex-none ${dropping ? "ring-2 ring-inset ring-lavender" : ""}`}
+          className={`relative min-h-0 flex-1 bg-[#120c1f] sm:h-[min(56svh,600px)] sm:flex-none ${dropping ? "ring-2 ring-inset ring-lavender" : ""}`}
           onDragOver={(e) => { if (e.dataTransfer.types.includes("text/tryon-id")) { e.preventDefault(); setDropping(true); } }}
           onDragLeave={() => setDropping(false)}
           onDrop={(e) => { e.preventDefault(); setDropping(false); swap(strip.find((p) => p.id === e.dataTransfer.getData("text/tryon-id"))); }}
         >
-          {/* live: the video feeds the engine; the canvas shows camera + garment, mirrored like a mirror */}
-          <video ref={video} autoPlay playsInline muted className="pointer-events-none absolute inset-0 h-full w-full opacity-0" aria-hidden />
-          <canvas ref={canvas} className={`absolute inset-0 h-full w-full -scale-x-100 object-contain transition-opacity duration-500 ${isLive ? "opacity-100" : "opacity-0"}`} aria-label={`Live view of you wearing ${current.name}`} />
+          {/* your camera, mirrored, until the edited stream is live */}
+          <video ref={local} autoPlay playsInline muted className={`absolute inset-0 h-full w-full -scale-x-100 object-cover transition-opacity duration-500 ${running && !live ? "opacity-60" : "opacity-0"}`} />
+          <video ref={out} autoPlay playsInline muted className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-500 ${live ? "opacity-100" : "opacity-0"}`} />
 
-          {/* HD: your photo while working, the result when done */}
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          {working && photoUrl && <img src={photoUrl} alt="" className="absolute inset-0 h-full w-full object-contain opacity-40 blur-[2px]" />}
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          {state === "done" && result && <img src={result} alt={`You wearing ${current.name}`} className="absolute inset-0 h-full w-full object-contain" />}
-
-          {/* status */}
+          {/* status + countdown */}
           <div className="absolute inset-x-3 top-3 flex items-start justify-between gap-2 sm:inset-x-4 sm:top-4">
-            <span role="status" className={`label-sm flex items-center gap-2 rounded-full px-3.5 py-2 ${isLive || state === "done" ? "bg-white text-plum" : "bg-white/12 text-pearl"}`}>
-              <span className={`h-2 w-2 rounded-full ${state === "error" ? "bg-[#e5484d]" : isLive ? "bg-[#e5484d] motion-safe:animate-pulse" : working || state === "starting" ? "bg-lavender motion-safe:animate-pulse" : state === "done" ? "bg-[#30a46c]" : "bg-white/50"}`} aria-hidden />
+            <span role="status" className={`label-sm flex items-center gap-2 rounded-full px-3.5 py-2 ${live ? "bg-white text-plum" : "bg-white/12 text-pearl"}`}>
+              <span className={`h-2 w-2 rounded-full ${live ? "bg-[#e5484d] motion-safe:animate-pulse" : state === "error" ? "bg-[#e5484d]" : running ? "bg-lavender motion-safe:animate-pulse" : "bg-white/50"}`} aria-hidden />
               {STATUS[state]}
             </span>
-            {working && <span className="label-sm rounded-full bg-white/12 px-3.5 py-2 tabular-nums">{queue ? `In line: ${queue}` : `${secs}s`}</span>}
+            {live && <span className={`label-sm rounded-full px-3.5 py-2 tabular-nums ${left <= 30 ? "bg-[#e5484d] text-white" : "bg-white/12"}`} aria-label={`${fmt(left)} left`}>{fmt(left)}</span>}
           </div>
 
           {/* overlays per state */}
           {state === "consent" && (
             <div className="absolute inset-0 grid place-items-center p-6 text-center">
-              <div className="max-w-[460px]">
+              <div className="max-w-[420px]">
                 <p className="display text-[30px] leading-tight">See it on you, live.</p>
                 <p className="mt-3 text-[14px] leading-relaxed text-mist/85">
-                  Your camera opens and the piece follows you as you move. <strong className="text-pearl">This runs on your device</strong>: your video is never uploaded or stored.
+                  Your camera video is processed live by our try-on partner, Decart, to show this piece on you. <strong className="text-pearl">Nothing is stored</strong> — an image is only saved if you tap Snapshot.
                 </p>
-                <p className="mt-2 text-[13px] leading-relaxed text-mist/70">For a realistic AI photo, tap <em>HD photo</em>. Only then is one picture sent to our AI model on Hugging Face, and we don't keep it.</p>
-                <button onClick={consent} className="label mt-6 rounded-full bg-pearl px-7 py-4 text-plum transition-colors hover:bg-lavender">Allow camera &amp; start</button>
+                <button onClick={start} className="label mt-6 rounded-full bg-pearl px-7 py-4 text-plum transition-colors hover:bg-lavender">Allow camera &amp; start</button>
               </div>
             </div>
           )}
-          {state === "starting" && (
-            <div className="pointer-events-none absolute inset-0 grid place-items-center p-6 text-center">
-              <div>
-                <span className="mx-auto block h-12 w-12 rounded-full border-2 border-white/25 border-t-pearl motion-safe:animate-spin" aria-hidden />
-                <p className="mt-4 text-[14px] text-mist/90">Loading the fitting room. The first time takes a few seconds.</p>
-              </div>
+          {(state === "camera" || state === "connecting") && (
+            <div className="pointer-events-none absolute inset-0 grid place-items-center">
+              <span className="h-12 w-12 rounded-full border-2 border-white/25 border-t-pearl motion-safe:animate-spin" aria-hidden />
             </div>
           )}
-          {isLive && (
-            <p className="pointer-events-none absolute inset-x-4 bottom-3 text-center text-[13px] text-white drop-shadow-[0_1px_3px_rgba(0,0,0,.8)] sm:bottom-4">
-              {noInstant
-                ? "The live preview isn't ready for this piece yet. Tap HD photo to see it on you."
-                : tracking === "no-person"
-                  ? "Step back until your shoulders and hips are in view."
-                  : "Stand facing the camera in good light. The piece follows you."}
-            </p>
-          )}
-          {state === "photo" && (
+          {state === "ended" && (
             <div className="absolute inset-0 grid place-items-center p-6 text-center">
-              <div className="max-w-[440px]">
-                <p className="display text-[28px] leading-tight">HD try-on</p>
-                <p className="mt-2 text-[14px] leading-relaxed text-mist/80">Upload a photo of you (facing the camera, good light, plain background), or go back to the live try-on.</p>
-                <div className="mt-6 flex flex-wrap justify-center gap-2.5">
-                  <button onClick={() => fileInput.current?.click()} className="label rounded-full bg-pearl px-6 py-4 text-plum transition-colors hover:bg-lavender">Upload a photo</button>
-                  <button onClick={startLive} className="label rounded-full border border-white/30 px-6 py-4 transition hover:bg-white hover:text-plum">Live try-on</button>
-                </div>
-              </div>
-            </div>
-          )}
-          {working && (
-            <div className="pointer-events-none absolute inset-0 grid place-items-center p-6 text-center">
               <div>
-                <span className="mx-auto block h-12 w-12 rounded-full border-2 border-white/25 border-t-pearl motion-safe:animate-spin" aria-hidden />
-                <p className="mt-4 max-w-[380px] text-[14px] text-mist/90">{queue ? "HD try-on is busy. Waiting for a free spot…" : "Usually 20–60 seconds."}</p>
+                <p className="display text-[28px]">{left === 0 ? "Time's up for this session." : "Session ended."}</p>
+                <p className="mt-2 text-[14px] text-mist/80">Your camera is off. Start again whenever you like.</p>
               </div>
             </div>
           )}
           {state === "error" && (
             <div className="absolute inset-0 grid place-items-center p-6 text-center">
-              <div className="max-w-[440px]">
-                <p className="text-[15px] leading-relaxed text-mist" role="alert">{error}</p>
-                <div className="mt-5 flex flex-wrap justify-center gap-2.5">
-                  <button onClick={startLive} className="label rounded-full bg-pearl px-6 py-3.5 text-plum transition-colors hover:bg-lavender">Live try-on</button>
-                  <button onClick={() => fileInput.current?.click()} className="label rounded-full border border-white/30 px-6 py-3.5 transition hover:bg-white hover:text-plum">Upload a photo</button>
-                </div>
-              </div>
+              <p className="max-w-[440px] text-[15px] leading-relaxed text-mist" role="alert">{error}</p>
             </div>
+          )}
+          {running && (
+            <p className="pointer-events-none absolute inset-x-0 bottom-3 text-center text-[12px] text-white/85 drop-shadow sm:bottom-4">
+              Tip: step back so your whole outfit is in frame, in good light.
+            </p>
           )}
           {toast && <p className="label-sm absolute left-1/2 top-16 -translate-x-1/2 rounded-full bg-pearl px-4 py-2.5 text-plum" role="status">{toast}</p>}
         </div>
 
         {/* controls */}
         <div className="flex flex-wrap items-center gap-2 border-t border-white/10 px-4 py-3 sm:px-6">
-          {state === "done" || working ? (
-            <button onClick={startLive} className={btn}>Back to live</button>
+          {running ? (
+            <button onClick={() => stop("user")} className="label-sm rounded-full border border-white/25 px-5 py-3 transition hover:bg-white hover:text-plum">Stop</button>
           ) : (
-            <button onClick={hdFromCamera} disabled={!isLive} className={btn} title="A realistic AI photo. Takes 20–60 seconds.">HD photo ✦</button>
+            <button onClick={start} className="label-sm rounded-full bg-pearl px-5 py-3 text-plum transition hover:bg-lavender">Start</button>
           )}
-          <button onClick={snapshot} disabled={!(isLive && !noInstant) && state !== "done"} className={btn}>{state === "done" ? "Download" : "Snapshot"}</button>
-          <button onClick={() => fileInput.current?.click()} disabled={state === "consent"} className={`${btn} hidden sm:inline-block`}>Upload photo</button>
+          <button onClick={snapshot} disabled={!live} className="label-sm rounded-full border border-white/25 px-5 py-3 transition hover:bg-white hover:text-plum disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-pearl">Snapshot</button>
           <button onClick={addToCart} className="label-sm ml-auto rounded-full bg-lavender px-5 py-3 text-plum transition hover:bg-pearl">Add to bag</button>
         </div>
 
-        {/* other pieces */}
+        {/* other pieces: click or drag onto the video */}
         {strip.length > 0 && (
           <div className="border-t border-white/10 px-4 pb-4 pt-3 sm:px-6">
-            <p className="label-sm mb-2 text-mist/70">Try another piece — tap, or drag it onto the picture</p>
+            <p className="label-sm mb-2 text-mist/70">Try another piece — tap, or drag it onto the video</p>
             <ul className="flex gap-2.5 overflow-x-auto pb-1">
               {strip.map((p) => (
                 <li key={p.id || p.image} className="shrink-0">
@@ -407,12 +289,11 @@ export default function TryOnModal({ product, onClose, onAddToCart }) {
                     draggable
                     onDragStart={(e) => e.dataTransfer.setData("text/tryon-id", p.id)}
                     aria-pressed={p.id === current.id}
-                    title={meta[p.id]?.instant ? p.name : `${p.name} (HD only)`}
-                    className={`relative block h-[78px] w-[60px] overflow-hidden rounded-xl border-2 transition sm:h-[92px] sm:w-[70px] ${p.id === current.id ? "border-lavender" : "border-transparent opacity-75 hover:opacity-100"}`}
+                    title={p.name}
+                    className={`block h-[78px] w-[60px] overflow-hidden rounded-xl border-2 transition sm:h-[92px] sm:w-[70px] ${p.id === current.id ? "border-lavender" : "border-transparent opacity-75 hover:opacity-100"}`}
                   >
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img src={assetUrl(p.image)} alt={p.name} className="h-full w-full object-cover" draggable={false} />
-                    {!meta[p.id]?.instant && <span className="label-sm absolute inset-x-0 bottom-0 bg-plum/80 py-0.5 text-center text-[9px]">HD</span>}
                   </button>
                 </li>
               ))}
