@@ -103,6 +103,8 @@ export default function TryOnModal({ product, onClose, onAddToCart }) {
     const run = ++s.run;
     s.wasLive = false; // did this session ever reach live? (a drop before that is a failed start, not an end)
     s.droppedEarly = false;
+    s.serverError = ""; // Decart's own words for a refusal (e.g. "Insufficient credits"), read from the SDK's logger
+    const early = () => new Error(s.serverError || "The try-on service closed the session before it started.");
     setError("");
     setLeft(SESSION_SECONDS);
     localStorage.setItem(CONSENT_KEY, "1");
@@ -124,7 +126,17 @@ export default function TryOnModal({ product, onClose, onAddToCart }) {
       // one token now (so a 429/403 shows a clear message), a fresh one for any automatic reconnect
       let [first, image] = await Promise.all([fetchToken(), garmentBlob(currentRef.current)]);
       if (run !== s.run) return;
-      const client = sdk.createDecartClient({ apiKeyProvider: async () => { if (first) { const k = first; first = null; return k; } return fetchToken(); } });
+      // A refusal during connect only reaches the SDK's logger (connect() itself rejects with a generic
+      // "stale connect attempt"), so keep the server's message from there.
+      const logger = {
+        debug() {}, info() {},
+        warn: (m, d) => console.warn("[DecartSDK]", m, d ?? ""),
+        error: (m, d) => {
+          console.error("[DecartSDK]", m, d ?? "");
+          try { const hit = JSON.stringify(d ?? {}).match(/"(?:error|message)":"([^"]{3,200})"/); if (hit && !s.serverError) s.serverError = hit[1]; } catch {}
+        },
+      };
+      const client = sdk.createDecartClient({ logger, apiKeyProvider: async () => { if (first) { const k = first; first = null; return k; } return fetchToken(); } });
       const rt = await client.realtime.connect(stream, {
         model,
         mirror: "auto",
@@ -143,12 +155,12 @@ export default function TryOnModal({ product, onClose, onAddToCart }) {
             if (s.wasLive) return stop("disconnected");
             s.droppedEarly = true;
             // safety net in case connect() never settles after the drop
-            setTimeout(() => run === s.run && !s.rt && fail(new Error("The try-on service closed the session before it started.")), 5000);
+            setTimeout(() => run === s.run && !s.rt && fail(early()), 5000);
           }
         },
       });
       if (run !== s.run) return rt.disconnect();
-      if (s.droppedEarly) { try { rt.disconnect(); } catch {} return fail(new Error("The try-on service closed the session before it started.")); }
+      if (s.droppedEarly) { try { rt.disconnect(); } catch {} return fail(early()); }
       s.rt = rt;
       rt.on("error", (e) => run === s.run && fail(e));
       // Decart ending the session on purpose: say why (and log it for you, the site owner)
@@ -165,7 +177,7 @@ export default function TryOnModal({ product, onClose, onAddToCart }) {
         if (msg) fail({ status: 1, message: msg }); else stop(why || "ended");
       });
     } catch (e) {
-      if (run === s.run) fail(e);
+      if (run === s.run) fail(s.serverError ? early() : e);
     }
   }, [stop, fail]);
 
