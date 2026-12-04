@@ -65,7 +65,8 @@ export default function TryOnModal({ product, onClose, onAddToCart }) {
     s.stream = null;
     if (local.current) local.current.srcObject = null;
     if (out.current) out.current.srcObject = null;
-    if (why !== "error") setState((st) => (st === "consent" ? st : "ended"));
+    // an error stays on screen: the "disconnected"/"sessionEnded" that follow an error must not hide it
+    if (why !== "error") setState((st) => (st === "consent" || st === "error" ? st : "ended"));
     if (why !== "unmount") track("tryon_ended", { reason: why, product: currentRef.current?.id });
   }, []);
 
@@ -139,7 +140,19 @@ export default function TryOnModal({ product, onClose, onAddToCart }) {
       if (run !== s.run) return rt.disconnect();
       s.rt = rt;
       rt.on("error", (e) => run === s.run && fail(e));
-      rt.on("sessionEnded", (e) => run === s.run && (e?.reason === "session_limit" ? fail({ status: 429, message: "All fitting rooms are busy right now. Please try again in a minute." }) : stop(e?.reason || "ended")));
+      // Decart ending the session on purpose: say why (and log it for you, the site owner)
+      rt.on("sessionEnded", (e) => {
+        if (run !== s.run) return;
+        const why = e?.reason;
+        console.warn("[tryon] Decart ended the session:", why);
+        const msg = {
+          session_limit: "All fitting rooms are busy right now. Please try again in a minute.",
+          insufficient_credits: "Live try-on is resting for now. Please try again later.", // owner: top up Decart credits
+          moderation_violation: "The session was stopped by the try-on service's content checks.",
+          policy_violation: "Try-on isn't available on this address.",
+        }[why];
+        if (msg) fail({ status: 1, message: msg }); else stop(why || "ended");
+      });
     } catch (e) {
       if (run === s.run) fail(e);
     }
