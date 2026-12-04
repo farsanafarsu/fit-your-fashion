@@ -11,7 +11,6 @@ import DressingChapter from "./sections/DressingChapter";
 import StylistChapter from "./sections/StylistChapter";
 import Atelier from "./sections/Atelier";
 import Moods from "./sections/Moods";
-import ShopTheFilm from "./sections/ShopTheFilm";
 import PickedForYou from "./sections/PickedForYou";
 import Craft from "./sections/Craft";
 import ShopEdit from "./sections/ShopEdit";
@@ -40,7 +39,6 @@ export default function Home() {
         <CompleteTheLook />
         <Atelier />
         <Moods />
-        <ShopTheFilm />
         <PickedForYou />
         <Craft />
         <UGCWall />

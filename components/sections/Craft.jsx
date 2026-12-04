@@ -1,81 +1,91 @@
 "use client";
+import Image from "next/image";
 import { useEffect, useRef } from "react";
 import { gsap } from "gsap";
-import { byId } from "@/lib/catalog";
-import { SHAPES } from "../ui/GarmentArt";
 import { PlaceholderTag } from "../ui/primitives";
 
+// The Atelier: pinned; three chapters, each a photograph in the lit arch beside its words.
+// thread → a macro of embroidery, hand → hand-set beading, hour → the finished gown, worn.
+// `zoom`/`at` crop the photo to its detail (transform-origin), so no extra image files are needed.
 const FRAMES = [
-  { k: "I", title: "The thread", text: "Mulberry silk and Chanderi, chosen by hand for how they hold light." },
-  { k: "II", title: "The hand", text: "Each bias seam is cut, pinned and finished by a single maker." },
-  { k: "III", title: "The hour", text: "A piece is ready when it moves like it has always existed." },
+  { k: "I", title: "The thread", text: "Mulberry silk and Chanderi, chosen by hand for how they hold light.", src: "/products/rani-cape-drape.webp", w: 900, h: 1350, zoom: 2.3, at: "52% 30%", alt: "Close-up of gold and pink embroidery on a silk bodice" },
+  { k: "II", title: "The hand", text: "Each bead is set, and each bias seam finished, by a single maker.", src: "/products/noir-constellation-gown.webp", w: 900, h: 1350, zoom: 2.1, at: "44% 46%", alt: "Close-up of hand-set black beading on sheer tulle" },
+  { k: "III", title: "The hour", text: "A piece is ready when it moves like it has always existed.", src: "/hero/model-gown.webp", w: 504, h: 1204, zoom: 1, at: "50% 50%", alt: "Model in the lavender satin gown with a hand-beaded pearl cape", worn: true },
 ];
 
-// Brand story: pinned, each frame cuts to the next (zoom + crossfade) while three
-// parallax planes — set, fabric, model — move at different depths.
 export default function Craft() {
   const root = useRef(null);
   useEffect(() => {
     const ctx = gsap.context(() => {
       const mm = gsap.matchMedia();
       mm.add("(prefers-reduced-motion: no-preference)", () => {
-        const frames = gsap.utils.toArray(".cr-frame");
-        const tl = gsap.timeline({ scrollTrigger: { trigger: root.current, start: "top top", end: "+=" + window.innerHeight * 1.5, pin: true, scrub: 0.6 } });
-        frames.forEach((f, i) => {
-          if (i === 0) return;
-          tl.to(frames[i - 1], { opacity: 0, scale: 1.08, duration: 1 }, i)
-            .fromTo(f, { opacity: 0, scale: 0.94, clipPath: "circle(8% at 50% 50%)" }, { opacity: 1, scale: 1, clipPath: "circle(80% at 50% 50%)", duration: 1, ease: "power2.inOut" }, i);
+        const texts = gsap.utils.toArray(".cr-text"), pics = gsap.utils.toArray(".cr-pic"), dots = gsap.utils.toArray(".cr-dot");
+        gsap.set(texts.slice(1), { autoAlpha: 0, y: 40 });
+        gsap.set(pics.slice(1), { clipPath: "inset(100% 0% 0% 0%)" });
+        const tl = gsap.timeline({ scrollTrigger: { trigger: root.current, start: "top top", end: "+=" + window.innerHeight * 1.8, pin: true, scrub: 0.6 } });
+        FRAMES.forEach((_, i) => {
+          tl.fromTo(pics[i].querySelector(".cr-push"), { scale: 1.12 }, { scale: 1, duration: 1.4, ease: "none" }, Math.max(0, i - 0.2)); // slow push-in
+          if (!i) return;
+          tl.to(texts[i - 1], { autoAlpha: 0, y: -40, duration: 0.5 }, i)
+            .to(pics[i], { clipPath: "inset(0% 0% 0% 0%)", duration: 0.8, ease: "power2.inOut" }, i)
+            .to(texts[i], { autoAlpha: 1, y: 0, duration: 0.6 }, i + 0.25)
+            .to(dots[i - 1], { opacity: 0.35, duration: 0.3 }, i)
+            .to(dots[i], { opacity: 1, duration: 0.3 }, i);
         });
-        tl.to(".cr-bg", { yPercent: -6, ease: "none", duration: frames.length }, 0)
-          .to(".cr-mid", { yPercent: -18, rotate: -3, ease: "none", duration: frames.length }, 0)
-          .to(".cr-fg", { yPercent: -32, ease: "none", duration: frames.length }, 0);
+        tl.to({}, { duration: 0.6 });
       });
     }, root);
     return () => ctx.revert();
   }, []);
 
-  const gown = byId("aurora-gown");
   return (
     <div>
       {/* own wrapper: GSAP inserts its pin-spacer here, outside React's sibling list */}
-    <section id="story" ref={root} data-chapter="#1E1530" className="on-dark relative h-screen overflow-hidden motion-reduce:h-auto motion-reduce:py-32 text-pearl" aria-labelledby="cr-h">
-      {/* background set */}
-      <div className="cr-bg absolute inset-[-10%] [mask-image:linear-gradient(to_bottom,transparent,black_22%,black_78%,transparent)] bg-[radial-gradient(ellipse_at_30%_40%,#3a2b5c,transparent_60%),radial-gradient(ellipse_at_80%_70%,#2a1f44,#1e1530)]" aria-hidden>
-        <div className="absolute left-[8%] top-0 h-full w-px bg-gradient-to-b from-transparent via-lavender/30 to-transparent" />
-        <div className="absolute left-[62%] top-0 h-full w-px bg-gradient-to-b from-transparent via-lavender/20 to-transparent" />
-      </div>
-      {/* mid: drifting fabric */}
-      <svg className="cr-mid absolute -right-[10%] top-[10%] h-[90%] w-[70%] opacity-60" viewBox="0 0 400 400" aria-hidden>
-        <defs>
-          <linearGradient id="silk" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0" stopColor="#E9DFF5" stopOpacity=".7" /><stop offset=".5" stopColor="#C9B6E4" stopOpacity=".15" /><stop offset="1" stopColor="#6E4FA8" stopOpacity=".6" />
-          </linearGradient>
-        </defs>
-        <path d="M20 60 C120 0 180 140 260 80 S380 40 390 120 C360 220 260 180 200 260 S60 380 10 330 C40 240 0 160 20 60Z" fill="url(#silk)" />
-      </svg>
-      {/* foreground: model */}
-      <svg className="cr-fg absolute bottom-[-18%] left-[28%] h-[80%] -translate-x-1/2 opacity-40 sm:h-[95%] md:left-[30%] md:opacity-100" viewBox="0 0 300 400" aria-hidden>
-        <path d={SHAPES.gown} fill={gown.colour} opacity=".9" />
-        <ellipse cx="150" cy="30" rx="20" ry="25" fill="#C99A7A" opacity=".9" />
-      </svg>
-      <PlaceholderTag className="bottom-4 right-4 text-plum">Craft film stills placeholder</PlaceholderTag>
+      <section id="story" ref={root} data-chapter="#1E1530" className="on-dark relative overflow-hidden text-pearl md:h-screen motion-reduce:h-auto" aria-labelledby="cr-h">
+        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_55%_70%_at_28%_55%,rgba(110,79,168,.42),transparent_70%)]" aria-hidden />
 
-      <div className="relative z-10 mx-auto flex h-full max-w-[1500px] items-center px-[var(--gutter)]">
-        <div className="ml-auto w-full max-w-xl">
-          <p className="label text-lavender">The Atelier</p>
-          <h2 id="cr-h" className="sr-only">Craftsmanship</h2>
-          <div className="relative mt-6 h-[56svh] motion-reduce:h-auto sm:mt-8 sm:h-[46vh]">
-            {FRAMES.map((f, i) => (
-              <div key={f.k} className={`cr-frame absolute inset-0 motion-reduce:relative motion-reduce:mb-12 ${i ? "opacity-0 motion-reduce:opacity-100" : ""}`}>
-                <span className="display-i text-[22vw] leading-none text-lavender/30 sm:text-[14vw] lg:text-[10vw]">{f.k}</span>
-                <h3 className="display -mt-[0.4em] text-[15vw] sm:text-[10vw] lg:text-[6vw]">{f.title}</h3>
-                <p className="mt-6 max-w-sm text-[16px] leading-relaxed text-mist/80">{f.text}</p>
-              </div>
-            ))}
+        <div className="relative mx-auto grid h-full max-w-[1400px] items-center gap-10 px-[var(--gutter)] py-24 md:grid-cols-[minmax(0,0.9fr)_minmax(0,1fr)] md:gap-[6vw] md:py-0">
+          {/* the lit arch, one photograph per chapter */}
+          <div className="relative mx-auto aspect-[3/4] w-[min(78vw,400px)] md:h-[76svh] md:w-auto">
+            <div className="absolute -inset-3 rounded-t-full border border-lavender/40 shadow-[0_0_80px_rgba(201,182,228,.25)]" aria-hidden />
+            <div className="absolute inset-0 overflow-hidden rounded-t-full bg-plum-2">
+              {FRAMES.map((f, i) => (
+                <div key={f.k} className={`cr-pic absolute inset-0 ${i < FRAMES.length - 1 ? "motion-reduce:hidden" : ""}`}>
+                  <div className={`cr-push absolute inset-0 ${f.worn ? "bg-[radial-gradient(ellipse_70%_60%_at_50%_60%,#b79be0,#4a3778_75%)]" : ""}`}>
+                    <div className="absolute inset-0" style={{ transform: `scale(${f.zoom})`, transformOrigin: f.at }}>
+                      <Image src={f.src} alt={f.alt} fill sizes="(max-width: 768px) 78vw, 34vw" className={f.worn ? "object-contain object-bottom pt-[8%]" : "object-cover"} style={{ objectPosition: f.at }} />
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <PlaceholderTag className="-bottom-7 left-0 text-mist/60">Atelier stills placeholder</PlaceholderTag>
+          </div>
+
+          {/* the words */}
+          <div>
+            <p className="label text-lavender">The Atelier</p>
+            <h2 id="cr-h" className="sr-only">How every piece is made</h2>
+            <div className="relative mt-6 grid md:mt-8">
+              {FRAMES.map((f) => (
+                <div key={f.k} className="cr-text [grid-area:1/1] motion-reduce:mb-12 motion-reduce:[grid-area:auto]">
+                  <span className="display-i block text-[20vw] leading-none text-lavender/35 sm:text-[12vw] md:text-[min(8vw,15svh)]">{f.k}</span>
+                  <h3 className="display -mt-[0.35em] text-[13vw] leading-[0.95] sm:text-[9vw] md:text-[min(5.6vw,11svh)]">{f.title}</h3>
+                  <p className="mt-6 max-w-sm text-[16px] leading-relaxed text-mist/80">{f.text}</p>
+                </div>
+              ))}
+            </div>
+            <div className="mt-10 hidden items-center gap-3 md:flex motion-reduce:hidden" aria-hidden>
+              {FRAMES.map((f, i) => (
+                <span key={f.k} className={`cr-dot label-sm flex items-center gap-3 text-pearl ${i ? "opacity-35" : ""}`}>
+                  {i > 0 && <span className="h-px w-8 bg-current" />}
+                  {f.k}
+                </span>
+              ))}
+            </div>
           </div>
         </div>
-      </div>
-    </section>
+      </section>
     </div>
   );
 }

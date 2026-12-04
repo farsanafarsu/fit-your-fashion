@@ -5,7 +5,6 @@ import { useEffect, useRef } from "react";
 import { gsap } from "gsap";
 import { byId, PRODUCTS } from "@/lib/catalog";
 import ProductCard from "../ProductCard";
-import SilkFilm from "../ui/SilkFilm";
 import { ChapterLabel, Spark } from "../ui/primitives";
 
 // Chapter 01: a continuous editorial strip. On desktop it is pinned and travels sideways with
@@ -91,34 +90,6 @@ function Quote() {
         <p className="label text-amethyst">On the cut</p>
         <p className="display-i mt-5 text-[11vw] leading-[0.95] sm:text-[6vw] lg:text-[min(4vw,7svh)]">Silk that moves like breath; tailoring with a pulse.</p>
         <p className="mt-6 max-w-xs text-[14px] leading-relaxed text-ink-soft">Every bias seam is cut by hand so the fabric falls with the body, never against it.</p>
-      </div>
-    </Panel>
-  );
-}
-
-function FabricStudy() {
-  return (
-    <Panel className="w-[70vw] sm:w-[44vw] md:w-[min(34vw,52svh)] lg:w-[min(26vw,52svh)]">
-      <div className="c-reveal">
-        <div className="relative aspect-square overflow-hidden rounded-full ring-1 ring-lavender/60">
-          <SilkFilm className="absolute inset-0" />
-          <span className="label-sm absolute inset-x-0 bottom-[14%] text-center text-plum/70">Fabric study 01</span>
-        </div>
-        <p className="mt-5 text-center">
-          <span className="display text-[24px]">Silk charmeuse</span>
-          <span className="label-sm mt-1 block text-plum/50">Generative placeholder · macro film to come</span>
-        </p>
-      </div>
-    </Panel>
-  );
-}
-
-function Duo({ a, b }) {
-  return (
-    <Panel className="w-[44vw] sm:w-[28vw] md:w-[min(20vw,21svh)] lg:w-[min(13vw,21svh)]">
-      <div className="c-reveal flex flex-col gap-4">
-        <ProductCard product={byId(a)} aspect="aspect-[4/5]" />
-        <ProductCard product={byId(b)} aspect="aspect-[4/5]" />
       </div>
     </Panel>
   );
@@ -328,17 +299,11 @@ export default function Collection() {
           <Card id="halo-cape" size="l" align="top" aspect="aspect-[4/5]" />
           <Quote />
           <Photo src="/editorial/bridal-runway.webp" w={1100} h={733} title="Bridal Couture" note="Runway" size="wide" aspect="aspect-[3/2]" align="top" />
-          <Card id="nocturne-blazer" size="s" align="bottom" tilt={2} />
-          <Photo src="/editorial/pinstripe-noir.webp" w={1100} h={1650} title="Pinstripe Noir" note="Tailoring" align="top" />
-          <FabricStudy />
-          <Photo src="/editorial/lavender-coast.webp" w={1100} h={1375} title="Lavender Coast" note="Day" size="l" aspect="aspect-[4/5]" align="bottom" />
-          <Card id="vesper-trouser" size="m" align="top" />
-          <Duo a="lune-slip" b="mist-drape" />
-          <Photo src="/editorial/teal-pinstripe.webp" w={1100} h={1650} title="Studio Teal" note="Backstage" align="bottom" />
-          <Card id="cloud-knit" size="l" align="top" tilt={-1} aspect="aspect-[4/5]" />
+          {/* edited down from 20 panels: the strip read as eleven screens of repetition */}
+          <Card id="noir-constellation-gown" size="m" align="bottom" tilt={1.5} />
+          <Photo src="/editorial/lavender-coast.webp" w={1100} h={1375} title="Lavender Coast" note="Day" size="l" aspect="aspect-[4/5]" align="top" />
           <Arch src="/models/sand-suit.webp" w={789} h={1500} look="02" name="Soft Power" align="bottom" />
-          <Card id="orbit-skirt" size="m" align="top" />
-          <Card id="pearl-collar" size="s" align="bottom" tilt={1.5} />
+          <Card id="nocturne-blazer" size="s" align="top" tilt={-1} />
           <EndCTA />
           <div className="w-[6vw] shrink-0" aria-hidden />
         </div>

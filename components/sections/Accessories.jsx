@@ -189,11 +189,11 @@ export default function Accessories() {
               <p className="display-i mt-1 text-[clamp(15px,2.3svh,20px)] text-ink-soft">The beauty is in the detail</p>
             </div>
 
-            <ul className="mx-auto mt-[3.4svh] grid w-full max-w-[640px] grid-cols-2 gap-x-[clamp(12px,2vw,28px)] gap-y-[2.4svh]">
+            <ul className="mx-auto mt-[3.4svh] grid w-full max-w-[860px] grid-cols-2 gap-x-[clamp(12px,2vw,28px)] gap-y-[2.4svh]">
               {ITEMS.map((it) => (
                 <li key={it.id} className="ax-card opacity-0">
                   <div className="group/a relative rounded-[22px] bg-white p-3 shadow-[0_18px_44px_-26px_rgba(30,21,48,.45)] sm:p-4">
-                    <div className="grid h-[clamp(96px,19svh,190px)] place-items-center rounded-2xl bg-pearl">
+                    <div className="grid h-[clamp(110px,24svh,250px)] place-items-center rounded-2xl bg-pearl">
                       <Piece
                         item={it}
                         sizes="260px"
