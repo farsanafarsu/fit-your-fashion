@@ -145,13 +145,13 @@ export default function Hero({ ready }) {
         aria-label="Fit Your Fashion — new season"
       >
         {/* ── The boutique scene ──────────────────────────── */}
-        <div ref={art} className="hb-artwrap pointer-events-none absolute bottom-0 left-[-9vw] -z-10 aspect-[890/801] w-[118vw] md:left-auto md:right-0 md:w-[min(61vw,104svh)]">
+        <div ref={art} className="hb-artwrap pointer-events-none absolute bottom-0 left-[-9vw] -z-10 aspect-[890/801] w-[118vw] md:left-auto md:right-[max(0px,calc((100vw_-_1600px)/2))] md:w-[min(62vw,calc(108svh_-_104px))]" /* height ≤ the screen minus the header, so the arch never runs under the nav */>
           <Image
             src="/hero/boutique-empty.webp"
             alt="A rail of lavender gowns, a coat and a blazer under a glowing arch, with bags, heels and perfume on plinths"
             fill
             priority
-            sizes="(max-width: 767px) 118vw, 61vw"
+            sizes="(max-width: 767px) 118vw, 62vw"
             className="hb-art object-cover"
           />
           {/* The scene above is the boutique with the caped gown taken off the rack; this puts the gown back
@@ -195,18 +195,18 @@ export default function Hero({ ready }) {
         </div>
 
         {/* ── Copy ────────────────────────────────────────── */}
-        <div className="hb-copy relative z-30 flex h-full flex-col px-[var(--gutter)] pt-[calc(97px+2.5svh)] md:justify-center md:pb-[14svh] md:pl-[max(var(--gutter),7.4vw)] md:pt-[97px]">
-          <p className="hb-in label flex items-center gap-4 text-[10px] tracking-[0.36em] text-white/90 md:text-[12px]">
-            La boutique des dames <span className="h-px w-10 bg-white/70 md:w-14" aria-hidden />
+        <div className="hb-copy relative z-30 flex h-full flex-col px-[var(--gutter)] pt-[calc(97px+2.5svh)] md:justify-center md:pb-[12svh] md:pl-[max(var(--gutter),7.4vw,calc((100vw_-_1600px)/2_+_4vw))] md:pt-[97px]">
+          {/* the brand already leads the header, so here it's the quiet line above a single editorial headline */}
+          <p className="hb-in label flex items-center gap-3 text-[10px] tracking-[0.34em] text-white/90 md:text-[11.5px]">
+            <span aria-hidden>✦</span> Fit Your Fashion · Season 01 <span className="h-px w-10 bg-white/60 md:w-16" aria-hidden />
           </p>
-          {/* lockup: YOUR FASHION is sized in em so it spans exactly the width of FIT at every size */}
-          <h1 className="hb-in mt-[1.6svh] font-[family-name:var(--font-wide)] text-[25vw] font-extrabold uppercase leading-[0.86] md:mt-[3svh] md:text-[min(11.4vw,22svh)]">
-            <span className="block tracking-[-0.02em] drop-shadow-[0_10px_30px_rgba(60,30,110,.25)]">Fit</span>
-            <span className="mt-[0.08em] block text-[0.19em] leading-none tracking-[0.015em]">Your Fashion</span>
+          <h1 className="hb-in display mt-[2.2svh] text-[17vw] leading-[0.88] tracking-[-0.025em] md:mt-[3svh] md:text-[min(7.6vw,15.5svh)]">
+            <span className="block drop-shadow-[0_8px_30px_rgba(60,30,110,.25)]">Wear the</span>
+            <span className="display-i block bg-gradient-to-r from-white via-[#f4ecff] to-mist bg-clip-text pb-[0.08em] pl-[0.45em] text-transparent">future.</span>
           </h1>
-          {/* one loud voice (the lockup), one soft one (the italic line) */}
-          <p className="hb-in display-i mt-[2svh] text-[8vw] leading-[1.05] text-mist md:mt-[3svh] md:text-[min(2.9vw,5.6svh)]">Wear the future.</p>
-          <p className="hb-in mt-[0.8svh] max-w-[26em] text-[14px] text-white/85 md:mt-[1svh] md:text-[clamp(14px,1.1vw,17px)]">Timeless styles for the modern woman, cut to fit you.</p>
+          <p className="hb-in mt-[2svh] max-w-[30em] text-[14px] leading-relaxed text-white/85 md:mt-[2.6svh] md:text-[clamp(15px,1.15vw,18px)]">
+            Timeless styles for the modern woman, cut to fit you — sized by AI and tried on live before they ship.
+          </p>
 
           <div className="hb-in mt-[2.2svh] flex flex-wrap items-center gap-x-7 gap-y-3 md:mt-[4svh]">
             <a href="#shop" className="rounded-full bg-white px-7 py-3.5 text-[14px] font-semibold text-amethyst shadow-[0_18px_40px_-18px_rgba(60,30,110,.7)] transition-colors hover:bg-plum hover:text-white md:px-8 md:py-4 md:text-[15px]" data-cursor="Shop">
@@ -221,12 +221,10 @@ export default function Hero({ ready }) {
           </div>
 
           {/* what you get, in one line */}
-          <ul className="hb-in mt-[3.6svh] hidden flex-wrap items-center gap-2 text-[12px] text-white md:flex">
+          <ul className="hb-in mt-[4.4svh] hidden flex-wrap items-center gap-x-6 gap-y-2 border-t border-white/20 pt-[2.4svh] text-[12.5px] text-white/85 md:flex">
             {TRUST.map(([t, d]) => (
-              <li key={t} className="flex items-center gap-2 rounded-full border border-white/25 bg-white/10 py-1.5 pl-2 pr-3.5">
-                <span className="grid h-6 w-6 place-items-center rounded-full bg-white/90 text-amethyst" aria-hidden>
-                  <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={d} /></svg>
-                </span>
+              <li key={t} className="flex items-center gap-2">
+                <svg viewBox="0 0 24 24" className="h-4 w-4 text-white" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={d} /></svg>
                 {t}
               </li>
             ))}
@@ -236,27 +234,28 @@ export default function Hero({ ready }) {
         {/* hotspot on the gown: opens the film at the moment she's wearing it */}
         {/* (outer: the film fades it out; inner: the arrival fades it in) */}
         <div ref={spot} className="hb-spot absolute z-40 -ml-[18px] -mt-[18px] hidden md:block">
-          <button onClick={seeOnHer} className="hb-in flex items-center gap-3" data-cursor="Watch" aria-label="Scroll to see the model wear the gown">
+          {/* the dot always pulses; its label only appears on hover/focus so it never covers the dresses */}
+          <button onClick={seeOnHer} className="hb-in group/s flex items-center gap-3" data-cursor="Watch" aria-label="Scroll to see the model wear the gown">
             <span className="relative grid h-9 w-9 place-items-center">
               <span className="absolute inset-0 rounded-full border border-white/85 motion-safe:animate-ping" aria-hidden />
               <span className="h-3 w-3 rounded-full bg-white shadow-[0_0_0_6px_rgba(255,255,255,.28)]" />
             </span>
-            <span className="label-sm whitespace-nowrap rounded-full bg-white/92 px-3.5 py-2 text-amethyst shadow-[0_12px_30px_-12px_rgba(60,30,110,.7)]">Watch her wear it</span>
+            <span className="label-sm -translate-x-1 whitespace-nowrap rounded-full bg-white/95 px-3.5 py-2 text-amethyst opacity-0 shadow-[0_12px_30px_-12px_rgba(60,30,110,.7)] transition duration-300 group-hover/s:translate-x-0 group-hover/s:opacity-100 group-focus-visible/s:translate-x-0 group-focus-visible/s:opacity-100">Watch her wear it</span>
           </button>
         </div>
 
         {/* film steps, following the scroll */}
-        {/* right edge, as in the mockup: the active step is bright with a line running down from it */}
-        <ol className="hb-in absolute right-[calc(var(--gutter)*0.6)] top-1/2 z-40 hidden -translate-y-1/2 flex-col items-center gap-3 text-[12px] font-semibold tracking-[0.12em] md:flex" aria-hidden>
+        {/* bottom right, quiet: the active step is bright with a line running on from it */}
+        <ol className="hb-in absolute bottom-[max(1.6rem,env(safe-area-inset-bottom))] right-[max(var(--gutter),calc((100vw_-_1600px)/2_+_2vw))] z-40 hidden items-center gap-3 text-[11.5px] font-semibold tracking-[0.14em] md:flex" aria-hidden>
           {STEPS.map((s, i) => (
-            <li key={s} ref={(el) => (steps.current[i] = el)} data-on={i === 0 ? "1" : "0"} title={s} className="group flex flex-col items-center text-white/45 transition-colors duration-500 data-[on=1]:text-white">
+            <li key={s} ref={(el) => (steps.current[i] = el)} data-on={i === 0 ? "1" : "0"} title={s} className="group flex items-center text-white/45 transition-colors duration-500 data-[on=1]:text-white">
               0{i + 1}
-              <span className="mt-0 block h-0 w-px bg-white transition-all duration-500 group-data-[on=1]:mt-2.5 group-data-[on=1]:h-12" />
+              <span className="ml-0 block h-px w-0 bg-white transition-all duration-500 group-data-[on=1]:ml-3 group-data-[on=1]:w-12" />
             </li>
           ))}
         </ol>
 
-        <div className="hb-cue absolute bottom-[max(1.4rem,env(safe-area-inset-bottom))] left-[max(var(--gutter),7.4vw)] z-30 hidden md:block">
+        <div className="hb-cue absolute bottom-[max(1.4rem,env(safe-area-inset-bottom))] left-[max(var(--gutter),7.4vw,calc((100vw_-_1600px)/2_+_4vw))] z-30 hidden md:block">
           <p className="hb-in label-sm flex items-center gap-3 text-white/90">
             <span className="relative block h-8 w-5 rounded-full border-[1.5px] border-white/80" aria-hidden>
               <span className="hb-wheel absolute left-1/2 top-1.5 h-1.5 w-[3px] -ml-[1.5px] rounded-full bg-white" />
